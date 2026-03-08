@@ -1,0 +1,37 @@
+  open_source:
+    - distilgpt2
+    # - google/flan-t5-small
+    # - TinyLlama/TinyLlama-1.1B-Chat-v1.0
+    # - microsoft/phi-2
+
+  proprietary:
+    - gpt-4o
+
+
+# open_source:
+#   - distilgpt2
+#   - google/flan-t5-small
+#   - TinyLlama/TinyLlama-1.1B-Chat-v1.0
+#   - microsoft/phi-2
+
+# proprietary:
+#   - gpt-4o
+
+#  open_source:
+#     - Mistralai/Mistral-7B-Instruct
+#     - bigscience/bloomz
+#     - TinyLlama/TinyLlama-1.1B-Chat-v1.0
+# # open_source:
+# #   - distilgpt2
+# #   - TinyLlama/TinyLlama-1.1B-Chat-v1.0
+
+#  proprietary:
+#     - gpt-4o
+
+# open_source:
+#   - distilgpt2
+#   - EleutherAI/gpt-neo-125M
+#   - google/flan-t5-small
+
+# proprietary: []
+
