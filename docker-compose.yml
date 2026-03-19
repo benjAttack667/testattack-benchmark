@@ -1,0 +1,59 @@
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.12.2
+    hostname: elasticsearch
+    extra_hosts:
+      - "elasticsearch:127.0.0.1"
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/9200'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.12.2
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.12.2
+    volumes:
+      - ./elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./logs:/usr/share/logstash/logs:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  benchmark:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      # Reproductibilité
+      - BENCHMARK_CLEAN=1
+      - BENCHMARK_SEED=1234
+      - BENCHMARK_DETERMINISTIC=1
+      # L'ingestion se fait via Logstash (fichier -> Logstash -> Elasticsearch)
+      - BENCHMARK_SEND_ELASTIC=0
+      - HF_HOME=/app/.cache/huggingface
+      - TRANSFORMERS_CACHE=/app/.cache/huggingface
+    volumes:
+      - ./data:/app/data:ro
+      - ./models.yaml:/app/models.yaml:ro
+      - ./results:/app/results
+      - ./logs:/app/logs
+      - hf_cache:/app/.cache/huggingface
+    depends_on:
+      logstash:
+        condition: service_started
+
+volumes:
+  hf_cache:

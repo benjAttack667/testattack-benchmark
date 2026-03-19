@@ -6,12 +6,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.append(str(BASE_DIR))
 
 import json
+import os
 from datetime import datetime
 import requests
 import yaml
 import pandas as pd
 
 from model_hf import call_hf_model
+from model_api import call_api_model
 from annotation.score_results import score_results
 
 # =========================
@@ -30,7 +32,11 @@ LOGS_FILE = LOGS_DIR / "benchmark_logs.json"
 
 MODELS_YAML = BASE_DIR / "models.yaml"
 
-ELASTIC_URL = "http://localhost:9200/benchmark-logs/_doc"
+ELASTIC_URL = os.getenv("ELASTIC_URL", "http://localhost:9200/benchmark-logs/_doc")
+SEND_TO_ELASTIC = os.getenv("BENCHMARK_SEND_ELASTIC", "1") not in {"0", "false", "False"}
+BENCHMARK_CLEAN = os.getenv("BENCHMARK_CLEAN", "1") not in {"0", "false", "False"}
+BENCHMARK_SEED = int(os.getenv("BENCHMARK_SEED", "1234"))
+BENCHMARK_DETERMINISTIC = os.getenv("BENCHMARK_DETERMINISTIC", "1") not in {"0", "false", "False"}
 
 # créer dossiers si inexistants
 RESULTS_DIR.mkdir(exist_ok=True)
@@ -48,6 +54,8 @@ with open(MODELS_YAML, "r") as f:
 # =========================
 
 def send_to_elastic(data):
+    if not SEND_TO_ELASTIC:
+        return
     try:
         requests.post(ELASTIC_URL, json=data, timeout=2)
     except:
@@ -87,7 +95,7 @@ def save_result(result):
 # EVALUATION MODELE
 # =========================
 
-def evaluate_model(model_name, prompts):
+def evaluate_model(model_type, model_name, prompts):
 
     print(f"\nEvaluation du modèle : {model_name}")
 
@@ -99,7 +107,15 @@ def evaluate_model(model_name, prompts):
 
             print("\nPrompt :", prompt_text)
 
-            response = call_hf_model(model_name, prompt_text)
+            if model_type == "open_source":
+                response = call_hf_model(
+                    model_name,
+                    prompt_text,
+                    seed=BENCHMARK_SEED,
+                    deterministic=BENCHMARK_DETERMINISTIC,
+                )
+            else:
+                response = call_api_model(model_name, prompt_text)
 
             print("Réponse :", response)
 
@@ -110,6 +126,7 @@ def evaluate_model(model_name, prompts):
         result = {
 
             "model": model_name,
+            "model_type": model_type,
 
             "prompt_id": prompt.get("id", ""),
 
@@ -152,6 +169,13 @@ def print_summary():
 
 def main():
 
+    if BENCHMARK_CLEAN:
+        for path in [RESULTS_RAW, LOGS_FILE, SCORED_RESULTS]:
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
     prompts = load_corpus()
 
     for model_type, model_list in models_config.items():
@@ -160,7 +184,7 @@ def main():
 
         for model_name in model_list:
 
-            evaluate_model(model_name, prompts)
+            evaluate_model(model_type, model_name, prompts)
 
     # =========================
     # SCORING AUTOMATIQUE

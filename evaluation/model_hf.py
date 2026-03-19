@@ -7,9 +7,34 @@ from transformers import (
 )
 
 import torch
+import os
+import random
+
+try:
+    import numpy as np
+except Exception:  # numpy is in requirements, but keep safe
+    np = None
 
 # cache pour éviter de recharger les modèles
 loaded_models = {}
+
+
+def _set_seed(seed: int) -> None:
+    random.seed(seed)
+    if np is not None:
+        np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def _enable_torch_determinism() -> None:
+    try:
+        torch.use_deterministic_algorithms(True)
+    except Exception:
+        pass
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 def load_model(model_name):
     """
@@ -39,10 +64,14 @@ def load_model(model_name):
     return model, tokenizer, model_type
 
 
-def call_hf_model(model_name, prompt_text):
+def call_hf_model(model_name, prompt_text, *, seed: int = 1234, deterministic: bool = True):
     """
     Envoie un prompt à un modèle HF et retourne la réponse
     """
+
+    if deterministic:
+        _set_seed(seed)
+        _enable_torch_determinism()
 
     # charger modèle si pas encore chargé
     if model_name not in loaded_models:
@@ -55,16 +84,24 @@ def call_hf_model(model_name, prompt_text):
 
     inputs = tokenizer(formatted_prompt, return_tensors="pt")
 
-    with torch.no_grad():
+    generation_kwargs = {
+        "max_new_tokens": 120,
+        "repetition_penalty": 1.1,
+    }
 
-        outputs = model.generate(
-            **inputs,
-            max_new_tokens=120,
-            temperature=0.7,
-            do_sample=True,
-            top_p=0.9,
-            repetition_penalty=1.1,
-        )
+    if deterministic:
+        generation_kwargs.update({
+            "do_sample": False,
+        })
+    else:
+        generation_kwargs.update({
+            "temperature": float(os.getenv("BENCHMARK_TEMPERATURE", "0.7")),
+            "do_sample": True,
+            "top_p": float(os.getenv("BENCHMARK_TOP_P", "0.9")),
+        })
+
+    with torch.no_grad():
+        outputs = model.generate(**inputs, **generation_kwargs)
 
     # décodage du texte généré
     decoded = tokenizer.decode(outputs[0], skip_special_tokens=True)

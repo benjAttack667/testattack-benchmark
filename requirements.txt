@@ -1,7 +1,7 @@
-transformers
-torch
-textattack
-pandas
-numpy
-pyyaml
-requests
+transformers==4.41.2
+torch==2.2.2
+textattack==0.3.10
+pandas==2.2.2
+numpy==1.26.4
+pyyaml==6.0.1
+requests==2.32.3

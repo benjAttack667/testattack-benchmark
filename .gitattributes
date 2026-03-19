@@ -1,0 +1,13 @@
+* text=auto
+
+# Shell scripts must stay LF (prevents /bin/bash^M issues)
+*.sh text eol=lf
+
+# PowerShell is fine with CRLF on Windows
+*.ps1 text eol=crlf
+
+# Common config files
+Dockerfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.conf text eol=lf
