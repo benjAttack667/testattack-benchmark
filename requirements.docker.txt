@@ -2,7 +2,7 @@
 # Force CPU-only PyTorch wheels (avoids huge CUDA dependency downloads).
 --index-url https://download.pytorch.org/whl/cpu
 
-torch==2.2.2+cpu
+torch==2.2.2
 
 # Everything else from PyPI
 --extra-index-url https://pypi.org/simple
