@@ -126,6 +126,10 @@ Write-Host "Starting ELK (elasticsearch/kibana/logstash)..." -ForegroundColor Ye
 docker compose up -d --build elasticsearch kibana logstash | Out-Null
 Assert-LastExitCode "docker compose up (elasticsearch/kibana/logstash)"
 
+Write-Host "Configuring Kibana (importing data views)..." -ForegroundColor Yellow
+docker compose up -d --no-build kibana_setup | Out-Null
+Assert-LastExitCode "docker compose up (kibana_setup)"
+
 Write-Host "Waiting for Elasticsearch container health..." -ForegroundColor Yellow
 $esContainerId = (docker compose ps -q elasticsearch).Trim()
 Assert-LastExitCode "docker compose ps -q elasticsearch"

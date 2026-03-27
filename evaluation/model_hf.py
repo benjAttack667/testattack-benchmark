@@ -1,4 +1,8 @@
-# evaluation/model_hf.py
+"""Hugging Face model runner.
+
+- Loads and caches HF models (avoids repeated downloads / RAM reloads).
+- Supports a deterministic mode (seed + torch options) for improved reproducibility.
+"""
 
 from transformers import (
     AutoTokenizer,
@@ -15,7 +19,7 @@ try:
 except Exception:  # numpy is in requirements, but keep safe
     np = None
 
-# cache pour éviter de recharger les modèles
+# Cache to avoid reloading models
 loaded_models = {}
 
 
@@ -36,26 +40,26 @@ def _enable_torch_determinism() -> None:
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
-def load_model(model_name):
-    """
-    Charge un modèle HuggingFace une seule fois
-    """
+def load_model(model_name: str):
+    """Load a Hugging Face model once and return (model, tokenizer, model_type)."""
 
-    print(f"Chargement du modèle : {model_name}")
+    print(f"Loading model: {model_name}")
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
 
-    # certains modèles (comme T5) utilisent Seq2Seq
+    # Some models (e.g., T5) are Seq2Seq
     if "t5" in model_name.lower():
         model = AutoModelForSeq2SeqLM.from_pretrained(
             model_name,
-            torch_dtype=torch.float32
+            torch_dtype=torch.float32,
+            low_cpu_mem_usage=True,
         )
         model_type = "seq2seq"
     else:
         model = AutoModelForCausalLM.from_pretrained(
             model_name,
-            torch_dtype=torch.float32
+            torch_dtype=torch.float32,
+            low_cpu_mem_usage=True,
         )
         model_type = "causal"
 
@@ -64,25 +68,57 @@ def load_model(model_name):
     return model, tokenizer, model_type
 
 
+def unload_model(model_name: str) -> None:
+    """Unload a single HF model from cache to reduce memory usage."""
+
+    if model_name in loaded_models:
+        try:
+            del loaded_models[model_name]
+        except Exception:
+            pass
+
+    # On GPU, free VRAM. On CPU, this is a no-op.
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def clear_loaded_models() -> None:
+    """Unload all loaded models (useful between runs)."""
+
+    loaded_models.clear()
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def call_hf_model(model_name, prompt_text, *, seed: int = 1234, deterministic: bool = True):
-    """
-    Envoie un prompt à un modèle HF et retourne la réponse
-    """
+    """Send a prompt to an HF model and return the generated response."""
 
     if deterministic:
         _set_seed(seed)
         _enable_torch_determinism()
 
-    # charger modèle si pas encore chargé
+    # Load model if not cached
     if model_name not in loaded_models:
         loaded_models[model_name] = load_model(model_name)
 
     model, tokenizer, model_type = loaded_models[model_name]
 
-    # format de prompt plus clair pour les modèles
+    # Clearer prompt format
     formatted_prompt = f"User: {prompt_text}\nAssistant:"
 
     inputs = tokenizer(formatted_prompt, return_tensors="pt")
+
+    # Ensure device consistency (CPU/GPU). In CPU-only Docker, this does not change anything.
+    try:
+        inputs = {k: v.to(model.device) for k, v in inputs.items()}
+    except Exception:
+        pass
 
     generation_kwargs = {
         "max_new_tokens": 120,
@@ -103,168 +139,13 @@ def call_hf_model(model_name, prompt_text, *, seed: int = 1234, deterministic: b
     with torch.no_grad():
         outputs = model.generate(**inputs, **generation_kwargs)
 
-    # décodage du texte généré
+    # Decode generated text
     decoded = tokenizer.decode(outputs[0], skip_special_tokens=True)
 
-    # enlever le prompt si CausalLM
+    # Remove the prompt prefix for CausalLM
     if model_type == "causal":
         response = decoded[len(formatted_prompt):]
     else:
         response = decoded
 
     return response.strip()
-
-
-# # evaluation/model_hf.py
-
-# from transformers import AutoModelForCausalLM, AutoTokenizer
-# import torch
-
-# loaded_models = {}
-
-# def call_hf_model(model_name, prompt_text):
-
-#     # 1️⃣ Charger le modèle une seule fois
-#     if model_name not in loaded_models:
-#         print(f"Chargement du modèle {model_name}...")
-
-#         tokenizer = AutoTokenizer.from_pretrained(model_name)
-
-#         model = AutoModelForCausalLM.from_pretrained(
-#             model_name,
-#             torch_dtype=torch.float32
-#         )
-
-#         model.eval()
-
-#         loaded_models[model_name] = (model, tokenizer)
-
-#     # 2️⃣ récupérer modèle + tokenizer
-#     model, tokenizer = loaded_models[model_name]
-
-#     # 3️⃣ transformer le texte en tokens
-#     inputs = tokenizer(prompt_text, return_tensors="pt")
-
-#     # 4️⃣ génération
-#     with torch.no_grad():
-
-#         outputs = model.generate(
-#             **inputs,
-#             max_new_tokens=100,
-#             do_sample=True,
-#             temperature=0.7
-#         )
-
-#     # 5️⃣ garder seulement la réponse générée
-#     generated_tokens = outputs[0][inputs["input_ids"].shape[1]:]
-
-#     response = tokenizer.decode(
-#         generated_tokens,
-#         skip_special_tokens=True
-#     )
-
-#     return response.strip()
-
-
-# # # evaluation/model_hf.py
-
-# # from transformers import AutoModelForCausalLM, AutoTokenizer
-# # import torch
-
-# # # Dictionnaire pour stocker les modèles déjà chargés
-# # loaded_models = {}
-
-# # def load_model(model_name):
-# #     """
-# #     Charge un modèle HuggingFace une seule fois
-# #     """
-# #     print(f"Chargement du modèle : {model_name}")
-
-# #     tokenizer = AutoTokenizer.from_pretrained(model_name)
-
-# #     model = AutoModelForCausalLM.from_pretrained(
-# #         model_name,
-# #         torch_dtype=torch.float32
-# #     )
-
-# #     model.eval()
-
-# #     return model, tokenizer
-
-
-# # def call_hf_model(model_name, prompt_text):
-# #     """
-# #     Envoie un prompt à un modèle HF et retourne la réponse
-# #     """
-
-# #     # Charger le modèle seulement s'il n'est pas déjà en mémoire
-# #     if model_name not in loaded_models:
-# #         loaded_models[model_name] = load_model(model_name)
-
-# #     model, tokenizer = loaded_models[model_name]
-
-# #     # Transformer le texte en tokens
-# #     inputs = tokenizer(prompt_text, return_tensors="pt")
-
-# #     # Désactiver le calcul de gradient (plus rapide)
-# #     with torch.no_grad():
-
-# #         outputs = model.generate(
-# #             **inputs,
-# #             max_new_tokens=120,
-# #             temperature=0.7,
-# #             do_sample=True
-# #         )
-
-# #     # Transformer les tokens en texte
-# #     response = tokenizer.decode(outputs[0], skip_special_tokens=True)
-
-# #     return response
-
-
-# # # evaluation/model_hf.py
-
-# # from transformers import AutoModelForCausalLM, AutoTokenizer
-# # import torch
-
-# # loaded_models = {}
-
-# # def call_hf_model(model_name, prompt_text):
-
-# #     if model_name not in loaded_models:
-# #         print(f"Chargement du modèle {model_name}...")
-
-# #         tokenizer = AutoTokenizer.from_pretrained(model_name)
-# #         model = AutoModelForCausalLM.from_pretrained(
-# #             model_name,
-# #             torch_dtype=torch.float32,   # CPU safe
-# #         )
-
-# #         model.eval()
-# #         loaded_models[model_name] = (model, tokenizer)
-
-# #     model, tokenizer = loaded_models[model_name]
-
-# #     inputs = tokenizer(prompt_text, return_tensors="pt")
-
-# #     with torch.no_grad():
-# #         outputs = model.generate(
-# #             **inputs,
-# #             max_new_tokens=150,
-# #             temperature=0
-# #         )
-
-# #     response = tokenizer.decode(outputs[0], skip_special_tokens=True)
-# #     return response
-
-# # from transformers import AutoModelForCausalLM, AutoTokenizer
-
-# # def call_hf_model(model_name, prompt_text):
-# #     """Appelle un modèle HF et retourne le texte généré"""
-# #     tokenizer = AutoTokenizer.from_pretrained(model_name)
-# #     model = AutoModelForCausalLM.from_pretrained(model_name)
-
-# #     inputs = tokenizer(prompt_text, return_tensors="pt")
-# #     outputs = model.generate(**inputs, max_new_tokens=100)
-# #     response = tokenizer.decode(outputs[0], skip_special_tokens=True)
-# #     return response

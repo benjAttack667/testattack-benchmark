@@ -2,7 +2,7 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# Dépendances système: certains packages Python peuvent nécessiter une toolchain.
+# System dependencies: some Python packages may require a build toolchain.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential git \
     && rm -rf /var/lib/apt/lists/*

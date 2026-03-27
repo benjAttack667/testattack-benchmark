@@ -4,15 +4,43 @@ services:
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
+      # Mac Docker Desktop can be memory-constrained; keep ES heap small.
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
     ports:
       - "9200:9200"
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.12.2
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - SERVER_HOST=0.0.0.0
     ports:
       - "5601:5601"
     depends_on:
       - elasticsearch
+
+  kibana_setup:
+    image: curlimages/curl:8.6.0
+    depends_on:
+      - kibana
+    volumes:
+      - ./kibana/dashboards.ndjson:/import/saved_objects.ndjson:ro
+    entrypoint: ["/bin/sh", "-lc"]
+    command: >-
+      'set -eu;
+      echo "Waiting for Kibana...";
+      for i in $(seq 1 120); do
+        if curl -fsS --max-time 2 http://kibana:5601/api/status >/dev/null 2>&1; then
+          break;
+        fi;
+        sleep 2;
+      done;
+      echo "Importing Kibana saved objects (data views)...";
+      curl -fsS --max-time 30 -X POST
+        -H "kbn-xsrf: true"
+        -F file=@/import/saved_objects.ndjson
+        "http://kibana:5601/api/saved_objects/_import?overwrite=true" >/dev/null;
+      echo "Kibana saved objects imported."'
 
   logstash:
     image: docker.elastic.co/logstash/logstash:8.12.2
@@ -21,40 +49,3 @@ services:
       - ../logs:/usr/share/logstash/logs:ro
     depends_on:
       - elasticsearch
-
-
-# version: '3.8'
-
-# services:
-#   elasticsearch:
-#     image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
-#     container_name: elasticsearch
-#     environment:
-#       - discovery.type=single-node
-#       - xpack.security.enabled=false
-#     ports:
-#       - "9200:9200"
-#     volumes:
-#       - es_data:/usr/share/elasticsearch/data
-
-#   logstash:
-#     image: docker.elastic.co/logstash/logstash:8.11.1
-#     container_name: logstash
-#     volumes:
-#       - ../logs:/usr/share/logstash/logs
-#       - ./logstash.conf:/usr/share/logstash/pipeline/logstash.conf
-#     depends_on:
-#       - elasticsearch
-
-#   kibana:
-#     image: docker.elastic.co/kibana/kibana:8.11.1
-#     container_name: kibana
-#     ports:
-#       - "5601:5601"
-#     depends_on:
-#       - elasticsearch
-#     volumes:
-#       - ./kibana:/usr/share/kibana/dashboards
-
-# volumes:
-#   es_data:

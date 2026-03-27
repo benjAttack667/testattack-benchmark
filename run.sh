@@ -29,6 +29,10 @@ fi
 echo "Starting ELK (elasticsearch/kibana/logstash)..."
 docker compose up -d --build elasticsearch kibana logstash >/dev/null
 
+echo "Configuring Kibana (importing data views)..."
+# Run the one-shot setup container to import saved objects.
+docker compose up --no-build kibana_setup >/dev/null
+
 echo "Waiting for Elasticsearch on http://localhost:9200 ..."
 DEADLINE=$((SECONDS + 180))
 while [[ $SECONDS -lt $DEADLINE ]]; do

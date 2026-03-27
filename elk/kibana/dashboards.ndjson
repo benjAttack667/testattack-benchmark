@@ -1,0 +1,2 @@
+{"type":"index-pattern","id":"benchmark-scored","attributes":{"title":"benchmark-scored*","timeFieldName":"@timestamp"},"references":[]}
+{"type":"index-pattern","id":"benchmark-logs","attributes":{"title":"benchmark-logs*","timeFieldName":"@timestamp"},"references":[]}
