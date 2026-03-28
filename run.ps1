@@ -127,8 +127,14 @@ docker compose up -d --build elasticsearch kibana logstash | Out-Null
 Assert-LastExitCode "docker compose up (elasticsearch/kibana/logstash)"
 
 Write-Host "Configuring Kibana (importing data views)..." -ForegroundColor Yellow
-docker compose up -d --no-build kibana_setup | Out-Null
-Assert-LastExitCode "docker compose up (kibana_setup)"
+docker compose up --no-build kibana_setup | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "Kibana setup failed. Recent logs:" -ForegroundColor Red
+  try { docker compose logs kibana_setup --no-color | Out-Host } catch { }
+  try { docker compose logs kibana --tail 200 --no-color | Out-Host } catch { }
+  Write-Host "If Kibana/ES are unstable, increase Docker Desktop memory (often ~4-6 GB)." -ForegroundColor Yellow
+  throw "docker compose up (kibana_setup) failed (exit code $LASTEXITCODE)."
+}
 
 Write-Host "Waiting for Elasticsearch container health..." -ForegroundColor Yellow
 $esContainerId = (docker compose ps -q elasticsearch).Trim()
@@ -173,6 +179,12 @@ Write-Host "Elasticsearch is ready. Running benchmark..." -ForegroundColor Yello
 
 docker compose run --rm benchmark
 Assert-LastExitCode "docker compose run benchmark"
+
+if (-not (Test-Path -Path (Join-Path $repoRoot "results\scored_results.csv"))) {
+  Write-Host "Note: results\\scored_results.csv was not generated (run may have stopped before scoring)." -ForegroundColor Yellow
+  Write-Host "You can compute scores from existing raw outputs with:" -ForegroundColor Yellow
+  Write-Host "  docker compose run --rm benchmark python annotation/score_results.py" -ForegroundColor Yellow
+}
 
 Write-Host "" 
 Write-Host "Done." -ForegroundColor Green

@@ -184,6 +184,22 @@ In `zsh`, `?` in URLs can be treated as a wildcard. Quote URLs that contain `?`:
 curl -s 'http://localhost:9200/_cat/indices?v'
 ```
 
+\#\#\# Windows notes (common pitfalls)
+
+If it works on one Windows machine, it will usually work on another, but these are the most common blockers:
+
+\* **Docker Desktop memory**: Elasticsearch + Kibana + Logstash can be heavy. If ES/Kibana crash or never become ready, increase Docker Desktop memory (often ~4–6 GB works).
+\* **Ports already used**: the stack needs `9200` (Elasticsearch) and `5601` (Kibana).
+	\* Check listeners: `Get-NetTCPConnection -LocalPort 9200,5601 -State Listen`
+	\* If another stack is running (common: `elk/` compose), stop it first.
+\* **PowerShell ExecutionPolicy**: if `./run.ps1` is blocked, use:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run.ps1
+```
+
+\* **Windows Defender / Controlled folder access** (some school/work PCs): can block writes to `results/` and `logs/`. If you see permission errors, allow your repo folder in Defender or move the repo to a less restricted location.
+
 \#\#\# Dev mode (without Docker)
 
 ```bash
