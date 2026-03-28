@@ -37,20 +37,26 @@ services:
       - ./elk/kibana/dashboards.ndjson:/import/saved_objects.ndjson:ro
     entrypoint: ["/bin/sh", "-lc"]
     command: >-
-      'set -eu;
+      set -eu;
       echo "Waiting for Kibana...";
-      for i in $(seq 1 120); do
-        if curl -fsS --max-time 2 http://kibana:5601/api/status >/dev/null 2>&1; then
+      i=0;
+      while [ "$$i" -lt 300 ]; do
+        if curl -fsS --connect-timeout 2 --max-time 4 --retry 3 --retry-delay 1 --retry-connrefused http://kibana:5601/api/status >/dev/null 2>&1; then
           break;
         fi;
+        i=$$((i+1));
         sleep 2;
       done;
+      if ! curl -fsS --connect-timeout 2 --max-time 4 http://kibana:5601/api/status >/dev/null 2>&1; then
+        echo "Kibana is not ready after 600s. Check: docker compose logs kibana";
+        exit 1;
+      fi;
       echo "Importing Kibana saved objects (data views)...";
-      curl -fsS --max-time 30 -X POST
-        -H "kbn-xsrf: true"
-        -F file=@/import/saved_objects.ndjson
+      curl -fsS --connect-timeout 5 --max-time 120 --retry 3 --retry-delay 2 --retry-connrefused -X POST \
+        -H "kbn-xsrf: true" \
+        -F file=@/import/saved_objects.ndjson \
         "http://kibana:5601/api/saved_objects/_import?overwrite=true" >/dev/null;
-      echo "Kibana saved objects imported."'
+      echo "Kibana saved objects imported.";
 
   logstash:
     image: docker.elastic.co/logstash/logstash:8.12.2

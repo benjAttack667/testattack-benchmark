@@ -31,7 +31,12 @@ docker compose up -d --build elasticsearch kibana logstash >/dev/null
 
 echo "Configuring Kibana (importing data views)..."
 # Run the one-shot setup container to import saved objects.
-docker compose up --no-build kibana_setup >/dev/null
+if ! docker compose up --no-build kibana_setup >/dev/null; then
+  echo "Kibana setup failed. Recent logs:" >&2
+  docker compose logs kibana_setup --no-color >&2 || true
+  docker compose logs kibana --tail=200 --no-color >&2 || true
+  exit 1
+fi
 
 echo "Waiting for Elasticsearch on http://localhost:9200 ..."
 DEADLINE=$((SECONDS + 180))
