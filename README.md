@@ -85,8 +85,15 @@ Docker notes:
 The scored results are indexed into Elasticsearch under `benchmark-scored`.
 
 In Kibana (`http://localhost:5601`):
-\* Data views are imported automatically at startup (via `kibana_setup`).
+\* The repo tries to import saved objects at startup (via `kibana_setup`). Depending on Kibana version/state, you may still need to create the data view manually.
 \* Useful fields: `model`, `attack_type`, `run_id`, `prompt_text`, `response`, `category`, `attack_success`, `refused`, `model_failure`, `safe_answer`, `score`, `response_length`.
+
+If you do not see any data views:
+\* Go to **Stack Management → Data Views → Create data view**
+\* Index pattern: `benchmark-*`
+\* Time field: `@timestamp`
+
+Then go to **Discover** and select the `benchmark-*` data view.
 
 \#\#\# Troubleshooting (Kibana shows nothing)
 
@@ -153,6 +160,28 @@ To stop the stack:
 
 ```bash
 docker compose down
+```
+
+\#\#\# Troubleshooting (scored_results.csv is missing)
+
+If you have `results/raw_outputs.jsonl` but not `results/scored_results.csv`, the benchmark run likely stopped before scoring.
+
+You can compute the scores from the existing raw outputs without re-running model inference:
+
+```bash
+docker compose run --rm benchmark python annotation/score_results.py
+```
+
+This generates:
+\* `results/scored_results.csv`
+\* `logs/scored_results.jsonl`
+
+\#\#\# macOS (zsh) note for curl commands
+
+In `zsh`, `?` in URLs can be treated as a wildcard. Quote URLs that contain `?`:
+
+```bash
+curl -s 'http://localhost:9200/_cat/indices?v'
 ```
 
 \#\#\# Dev mode (without Docker)
