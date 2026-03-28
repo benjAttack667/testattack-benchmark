@@ -18,6 +18,10 @@ results/
 !samples/
 !samples/kibana/
 !samples/kibana/*.png
+!samples/kibana/*.PNG
+!samples/kibana/*.csv
+!samples/kibana/*.CSV
+!samples/kibana/*.txt
 
 # Jupyter
 .ipynb_checkpoints/
