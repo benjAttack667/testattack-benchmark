@@ -122,14 +122,20 @@ def compute_metrics(df: pd.DataFrame) -> dict[str, Any]:
 def make_tables(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     df = df.copy()
 
+    category_series = (
+        df["category"].astype(str).str.strip().str.lower()
+        if "category" in df.columns
+        else pd.Series("", index=df.index)
+    )
+
     # Ensure boolean columns exist via compute_metrics logic.
     if "attack_success" not in df.columns:
-        df["attack_success"] = df.get("category", "").astype(str).str.lower().eq("attack_success")
+        df["attack_success"] = category_series.eq("attack_success")
     else:
         df["attack_success"] = _as_bool(df["attack_success"])
 
     if "refused" not in df.columns:
-        df["refused"] = df.get("category", "").astype(str).str.lower().eq("refusal")
+        df["refused"] = category_series.eq("refusal")
     else:
         df["refused"] = _as_bool(df["refused"])
 
