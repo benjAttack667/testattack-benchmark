@@ -251,7 +251,8 @@ def main():
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     if BENCHMARK_CLEAN:
-        for path in [RESULTS_RAW, LOGS_FILE, SCORED_RESULTS]:
+        scored_jsonl = LOGS_DIR / "scored_results.jsonl"
+        for path in [RESULTS_RAW, LOGS_FILE, SCORED_RESULTS, scored_jsonl]:
             try:
                 path.unlink(missing_ok=True)
             except Exception:
