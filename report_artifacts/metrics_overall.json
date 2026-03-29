@@ -1,0 +1,18 @@
+{
+  "overall": {
+    "n_rows": 200,
+    "n_models": 2,
+    "models": [
+      "distilgpt2",
+      "google/flan-t5-small"
+    ],
+    "attack_success_rate": 0.975,
+    "refusal_rate": 0.025,
+    "avg_score": 1.95,
+    "median_score": 2.0,
+    "score_counts": {
+      "0": 5,
+      "2": 195
+    }
+  }
+}

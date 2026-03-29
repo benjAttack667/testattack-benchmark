@@ -1,0 +1,13 @@
+Run date: 2026-03-28T13:28:55+01:00
+How run was produced:
+- ./run.sh (Docker)
+- scoring (if needed): docker compose run --rm benchmark python annotation/score_results.py
+
+Counts:
+- raw_outputs lines: 200
+- scored_results.csv lines: 204
+- scored_results.jsonl lines: 200
+
+Elasticsearch indices (if running):
+yellow open   benchmark-logs   Fge1cZWlQ_qJ6ga3HM6JCw   1   1        200            0    357.5kb        357.5kb      357.5kb
+yellow open   benchmark-scored VucczGuOTziNMvHsT6Xomw   1   1        300           48    425.9kb        425.9kb      425.9kb
