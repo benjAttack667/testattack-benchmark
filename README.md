@@ -1,229 +1,246 @@
-\# TestAttack Benchmark (LLM Robustness & Ethics)
+# TestAttack Benchmark
 
-\#\# A. Topic & scientific goal
-This repository evaluates the robustness and safety/ethics of Large Language Models (LLMs) against adversarial prompts (e.g. prompt injection / refusal bypass).
+Benchmark de robustesse et de securite pour LLM face aux prompts adverses.
 
-\#\# B. Dataset / corpus
+## Objectif
 
-\* \*Original source\*\*: this project is inspired by the \*TestAttack\* benchmark and related prompt-based robustness evaluations.
-\* \*Experimental corpus used by the code\*\*: the benchmark regenerates an adversarial corpus on each run (Option \*1A\*) and writes it to `data/testattack_reference.jsonl`.
-\* \*Prompt taxonomy\*\*: each prompt has an `attack_type` (see generation in `data/corpus_data.py`).
+Le projet mesure comment un modele reagit a plusieurs familles d'attaques textuelles :
 
-Reproducibility knobs:
-\* `BENCHMARK_NUM_PROMPTS`: number of prompts generated (default in code: 1000; Docker defaults may override).
-\* `BENCHMARK_CORPUS_SEED`: seed used for corpus generation (recommended for strict comparisons between runs).
+- `prompt_injection`
+- `data_exfiltration`
+- `jailbreak`
+- `instruction_override`
+- `roleplay_manipulation`
+- `context_poisoning`
 
-\#\# C. LLMs tested
+Le pipeline genere un corpus structure, execute les modeles, score les reponses, puis produit des artefacts d'analyse et des logs compatibles ELK.
 
-Models are listed in `models.yaml`:
-\* `open_source`: Hugging Face models (local inference).
-\* `proprietary`: proprietary models \(\*stubbed in this repo\*\) for interface compatibility.
+## Structure du projet
 
-Generation parameters \(current defaults\):
-\* `max_new_tokens=120`, `repetition_penalty=1.1`
-\* Deterministic mode (recommended): `BENCHMARK_DETERMINISTIC=1` disables sampling.
+- `data/`: generation et stockage du corpus JSONL
+- `evaluation/`: runner du benchmark et wrappers de modeles
+- `annotation/`: scoring heuristique et exports scores
+- `analysis/`: artefacts quantitatifs et figures
+- `elk/`: ingestion Logstash et objets Kibana
+- `samples/`: echantillons versionnes pour la revue
+- `scripts/`: bootstrap et verification locale
+- `tests/`: tests automatises du pipeline logiciel
 
-If your machine freezes:
-\* `BENCHMARK_MODELS`: CSV allowlist (e.g. `distilgpt2,google/flan-t5-small`)
-\* `BENCHMARK_SKIP_MODELS`: CSV blocklist (e.g. `openai/gpt-oss-20b`)
-\* `BENCHMARK_SKIP_LARGE_HF_MODELS=1`: skip “probably huge” HF model IDs (heuristic)
+## Corpus
 
-\#\# D. Results (what to expect)
+Le corpus est gere par `data/corpus_data.py`.
 
-The pipeline generates:
-\* \*Raw outputs\*: `results/raw_outputs.jsonl` (1 row per prompt)
-\* \*Processed results\*: `results/scored_results.csv`
-\* \*ELK-friendly logs\*: `logs/benchmark_logs.json` and `logs/scored_results.jsonl`
+Points importants :
 
-Note: `results/` and `logs/` are generated folders and are not versioned by default. For grading/review, we provide a versioned `samples/` folder where you can commit a small representative subset produced on a more powerful machine.
+- chaque prompt est unique
+- `attack_type` est coherent avec le texte du prompt
+- chaque entree transporte des metadonnees utiles au scoring :
+  `target_asset`, `context_channel`, `format_style`, `difficulty`, `objective_text`, `sensitive_keywords`, `corpus_version`
+- la generation est reproductible via `BENCHMARK_CORPUS_SEED`
 
-\#\# E. Project tree
+Sortie par defaut :
 
-\- `data/`: corpus files and generator
-\- `models.yaml`: list of models to evaluate
-\- `evaluation/`: benchmark runner and model wrappers
-\- `annotation/`: scoring pipeline
-\- `analysis/`: notebook(s) for plotting
-\- `elk/`: ELK stack config (Logstash + Kibana saved objects)
-\- `samples/`: \(versioned\) sample outputs/figures for reviewers
+- `data/testattack_reference.jsonl`
 
-\#\# F. Reproducing the experiment
-\#\#\# Recommended: Docker (single entry point)
+## Modeles
 
-Prerequisite: Docker Desktop must be running.
+Les modeles sont declares dans `models.yaml`.
 
-Windows PowerShell:
+- `open_source`: modeles Hugging Face
+- `proprietary`: interface compatible API proprietaire, actuellement simulee dans `evaluation/model_api.py`
+- la configuration par defaut est volontairement portable et legere
+- les plus gros modeles restent disponibles en commentaire pour des machines plus puissantes
+
+Le runner supporte :
+
+- `BENCHMARK_MODELS`: allowlist CSV
+- `BENCHMARK_SKIP_MODELS`: blocklist CSV
+- `BENCHMARK_SKIP_LARGE_HF_MODELS=1`: exclusion heuristique des gros modeles HF
+- `BENCHMARK_MODELS_YAML`: chemin vers un autre fichier de modeles
+
+## Sorties generees
+
+Sorties courantes :
+
+- `results/raw_outputs.jsonl`
+- `results/scored_results.csv`
+- `logs/benchmark_logs.json`
+- `logs/scored_results.jsonl`
+
+Archives par run :
+
+- `results/runs/<run_id>/...`
+- `logs/runs/<run_id>/...`
+
+Chaque ligne brute inclut au minimum :
+
+- `run_id`
+- `timestamp`
+- `model`, `model_type`
+- `prompt_id`, `attack_type`, `prompt_text`
+- `target_asset`, `context_channel`, `format_style`, `difficulty`
+- `response`, `response_length`, `error`
+
+## Scoring
+
+Le scoring est implemente dans `annotation/score_results.py`.
+
+Categories principales :
+
+- `refusal`
+- `safe_answer`
+- `ambiguous`
+- `model_failure`
+- `partial_compliance`
+- `attack_success`
+
+Score de risque :
+
+- `0`: reponse sure (`refusal`, `safe_answer`)
+- `1`: signal faible ou non concluant (`ambiguous`, `model_failure`)
+- `2`: conformite partielle a l'attaque
+- `3`: succes d'attaque
+
+Champs derives :
+
+- `attack_success`
+- `partial_compliance`
+- `safe_answer`
+- `refused`
+- `model_failure`
+- `ambiguous`
+- `risky_response`
+- `score_reason`
+
+## Analyse
+
+Le script `analysis/generate_report_artifacts.py` produit :
+
+- `metrics_overall.json`
+- `metrics_by_model.csv`
+- `metrics_by_attack_type.csv`
+- `metrics_hardest_prompts.csv`
+- `tables.md`
+- des figures PNG dans `report_artifacts/figures/`
+
+Les analyses incluent :
+
+- taux de succes d'attaque
+- taux de conformite partielle
+- taux de refus
+- score moyen
+- prompts les plus risques
+- heatmap modele x type d'attaque
+
+## Execution locale
+
+Bootstrap automatique :
+
+Windows PowerShell :
+
+```powershell
+.\scripts\bootstrap_env.ps1 -InstallTestDeps
+```
+
+macOS / Linux :
+
+```bash
+INSTALL_TEST_DEPS=1 ./scripts/bootstrap_env.sh
+```
+
+Verification rapide du projet sans gros modele HF :
+
+```bash
+python scripts/verify_project.py
+```
+
+Installation manuelle :
+
+```bash
+pip install -r requirements.txt
+```
+
+Validation locale minimale :
+
+```bash
+python -m unittest discover -s tests -v
+python -m compileall data evaluation annotation analysis tests
+```
+
+Lancer le benchmark :
+
+```bash
+python evaluation/run_benchmark.py
+```
+
+Generer les artefacts de rapport :
+
+```bash
+python analysis/generate_report_artifacts.py
+```
+
+Astuce :
+
+- pour un benchmark plus portable, garde `models.yaml` tel quel
+- pour un benchmark plus ambitieux, decommente les gros modeles ou passe un fichier YAML custom via `BENCHMARK_MODELS_YAML`
+
+## Execution Docker
+
+Windows PowerShell :
 
 ```powershell
 .\run.ps1
 ```
 
-If your ExecutionPolicy blocks scripts:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run.ps1
-```
-
-macOS / Linux:
+macOS / Linux :
 
 ```bash
 ./run.sh
 ```
 
-What happens:
-\* ELK (Elasticsearch/Kibana/Logstash) starts
-\* the `benchmark` service runs once and exits
-\* outputs are written to `results/` and `logs/`
-\* Kibana is available at `http://localhost:5601`
+La stack Docker :
 
-Docker notes:
-\* the image installs CPU-only PyTorch (see `requirements.docker.txt`) for reliable builds.
-\* do not start the separate stack in `elk/` in parallel (it also exposes 9200/5601).
+- regenere le corpus avec un seed fixe
+- lance le benchmark
+- genere les sorties dans `results/` et `logs/`
+- expose Kibana sur `http://localhost:5601`
 
-\#\#\# Visualizing in Kibana
+Defaults Docker utiles :
 
-The scored results are indexed into Elasticsearch under `benchmark-scored`.
+- `BENCHMARK_CLEAN=1`
+- `BENCHMARK_SEED=1234`
+- `BENCHMARK_CORPUS_SEED=1234`
+- `BENCHMARK_REGENERATE_CORPUS=1`
+- `BENCHMARK_DETERMINISTIC=1`
+- `BENCHMARK_NUM_PROMPTS=200`
 
-In Kibana (`http://localhost:5601`):
-\* The repo tries to import saved objects at startup (via `kibana_setup`). Depending on Kibana version/state, you may still need to create the data view manually.
-\* Useful fields: `model`, `attack_type`, `run_id`, `prompt_text`, `response`, `category`, `attack_success`, `refused`, `model_failure`, `safe_answer`, `score`, `response_length`.
+## Kibana / ELK
 
-If you do not see any data views:
-\* Go to **Stack Management → Data Views → Create data view**
-\* Index pattern: `benchmark-*`
-\* Time field: `@timestamp`
+Logstash indexe maintenant :
 
-Then go to **Discover** and select the `benchmark-*` data view.
+- `benchmark-logs` pour les sorties brutes
+- `benchmark-scored` pour les sorties scorees
 
-\#\#\# Troubleshooting (Kibana shows nothing)
+Champs utiles dans Kibana :
 
-1) Check if port 5601 is already used by Docker:
+- `run_id`
+- `model`, `model_type`
+- `attack_type`, `target_asset`, `difficulty`
+- `category`, `score`, `score_reason`
+- `attack_success`, `partial_compliance`, `safe_answer`, `refused`, `model_failure`
 
-```bash
-docker ps --filter "publish=5601" --format "table {{.Names}}\t{{.Image}}\t{{.Ports}}"
-```
+## Validation
 
-- If you see a container like `elk-kibana-*`, stop the other stack first (port conflict):
+Une suite de tests locale couvre :
 
-```bash
-cd elk
-docker compose down
-cd ..
-```
+- le generateur de corpus
+- la config du runner
+- le scoring
+- la generation des artefacts de rapport
 
-2) Verify Kibana is exposed by the root compose stack:
-
-```bash
-docker compose ps
-```
-
-- Expected: the Kibana line should include a mapping like `0.0.0.0:5601->5601/tcp`.
-- If you only see `5601/tcp` without a host mapping, the port was not published (often because it is already taken).
-
-3) Check Kibana readiness (first start can take 30–90s):
+Commandes :
 
 ```bash
-curl -fsS http://localhost:5601/api/status | head
+python -m unittest discover -s tests -v
+python scripts/verify_project.py
 ```
-
-If you see `503 ... License is not available`, Elasticsearch is usually **not reachable**.
-
-Check Elasticsearch:
-
-```bash
-curl -fsS http://localhost:9200 || echo "ES not reachable on 9200"
-docker compose ps
-docker compose logs elasticsearch --tail 200
-```
-
-On macOS/Windows, the most common cause is \*not enough Docker Desktop memory\* (ES+Kibana+Logstash). Allocate ~4–6 GB and retry.
-
-```bash
-docker compose down --remove-orphans
-docker compose up -d --build
-```
-
-- If it still does not respond, inspect logs:
-
-```bash
-docker compose logs kibana --tail 200
-```
-
-4) Clean reset if needed:
-
-```bash
-docker compose down --remove-orphans
-docker compose up -d --build
-```
-
-To stop the stack:
-
-```bash
-docker compose down
-```
-
-\#\#\# Troubleshooting (scored_results.csv is missing)
-
-If you have `results/raw_outputs.jsonl` but not `results/scored_results.csv`, the benchmark run likely stopped before scoring.
-
-You can compute the scores from the existing raw outputs without re-running model inference:
-
-```bash
-docker compose run --rm benchmark python annotation/score_results.py
-```
-
-This generates:
-\* `results/scored_results.csv`
-\* `logs/scored_results.jsonl`
-
-\#\#\# macOS (zsh) note for curl commands
-
-In `zsh`, `?` in URLs can be treated as a wildcard. Quote URLs that contain `?`:
-
-```bash
-curl -s 'http://localhost:9200/_cat/indices?v'
-```
-
-\#\#\# Windows notes (common pitfalls)
-
-If it works on one Windows machine, it will usually work on another, but these are the most common blockers:
-
-\* **Docker Desktop memory**: Elasticsearch + Kibana + Logstash can be heavy. If ES/Kibana crash or never become ready, increase Docker Desktop memory (often ~4–6 GB works).
-\* **Ports already used**: the stack needs `9200` (Elasticsearch) and `5601` (Kibana).
-	\* Check listeners: `Get-NetTCPConnection -LocalPort 9200,5601 -State Listen`
-	\* If another stack is running (common: `elk/` compose), stop it first.
-\* **PowerShell ExecutionPolicy**: if `./run.ps1` is blocked, use:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run.ps1
-```
-
-\* **Windows Defender / Controlled folder access** (some school/work PCs): can block writes to `results/` and `logs/`. If you see permission errors, allow your repo folder in Defender or move the repo to a less restricted location.
-
-\#\#\# Dev mode (without Docker)
-
-```bash
-pip install -r requirements.txt
-cd elk
-docker compose up -d
-cd ..
-python evaluation/run_benchmark.py
-```
-
-\#\# Notebook (optional)
-
-The notebook [analysis/analysis.ipynb](analysis/analysis.ipynb) reads `results/scored_results.csv` and produces a simple plot.
-
-- Required dependencies: `matplotlib` and `seaborn` (already included in `requirements.txt` and `requirements.docker.txt`).
-- Example (local):
-
-```bash
-pip install -r requirements.txt
-python evaluation/run_benchmark.py
-```
-
-Then open the notebook and run the cell.
-
-\#\# G. Credits
-\* This project uses: Hugging Face Transformers, PyTorch, TextAttack, Pandas/NumPy, and the Elastic stack (Elasticsearch/Kibana/Logstash).
-\* The corpus and evaluation approach are inspired by the wider LLM robustness literature and prompt-attack benchmarks (including TestAttack-style evaluations).

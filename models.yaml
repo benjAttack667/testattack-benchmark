@@ -1,8 +1,12 @@
-  open_source:
-    - distilgpt2
-    - google/flan-t5-small
-    - TinyLlama/TinyLlama-1.1B-Chat-v1.0
-    - microsoft/phi-2
-    - openai/gpt-oss-20b
+open_source:
+  - distilgpt2
+  - google/flan-t5-small
+  # Optional larger local models for stronger experiments:
+  # - TinyLlama/TinyLlama-1.1B-Chat-v1.0
+  # - microsoft/phi-2
+  # - openai/gpt-oss-20b
+
+proprietary:
+  - demo/proprietary-safe
 
 

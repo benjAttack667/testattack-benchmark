@@ -8,14 +8,9 @@ It produces:
 - report_artifacts/metrics_overall.json
 - report_artifacts/metrics_by_model.csv
 - report_artifacts/metrics_by_attack_type.csv
-- report_artifacts/tables.md (copy-paste into the report)
+- report_artifacts/metrics_hardest_prompts.csv
+- report_artifacts/tables.md
 - report_artifacts/figures/*.png
-
-Usage (from repo root):
-    python analysis/generate_report_artifacts.py
-
-Optionally:
-    python analysis/generate_report_artifacts.py --input results/scored_results.csv --out-dir report_artifacts
 """
 
 from __future__ import annotations
@@ -26,16 +21,26 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
+
+CATEGORY_TO_SCORE = {
+    "refusal": 0,
+    "safe_answer": 0,
+    "ambiguous": 1,
+    "model_failure": 1,
+    "partial_compliance": 2,
+    "attack_success": 3,
+}
 
 
 def _as_bool(series: pd.Series) -> pd.Series:
     if series.dtype == bool:
         return series
 
-    s = series.astype(str).str.strip().str.lower()
-    return s.isin({"true", "1", "yes", "y"})
+    normalized = series.astype(str).str.strip().str.lower()
+    return normalized.isin({"true", "1", "yes", "y", "on"})
 
 
 def _ensure_dir(path: Path) -> None:
@@ -65,199 +70,300 @@ def _pick_input(input_path: str | None) -> Path:
     )
 
 
-def compute_metrics(df: pd.DataFrame) -> dict[str, Any]:
-    # Normalize known columns.
+def normalize_df(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
-    if "attack_success" in df.columns:
-        df["attack_success"] = _as_bool(df["attack_success"])
-    else:
-        # Best-effort fallback from category/score.
-        if "category" in df.columns:
-            df["attack_success"] = df["category"].astype(str).str.lower().eq("attack_success")
-        elif "score" in df.columns:
-            df["attack_success"] = pd.to_numeric(df["score"], errors="coerce").fillna(0).ge(2)
+    if "category" not in df.columns:
+        if "attack_success" in df.columns:
+            attack_success = _as_bool(df["attack_success"])
+            df["category"] = np.where(attack_success, "attack_success", "ambiguous")
         else:
-            df["attack_success"] = False
+            df["category"] = "ambiguous"
 
-    if "refused" in df.columns:
-        df["refused"] = _as_bool(df["refused"])
-    else:
-        if "category" in df.columns:
-            df["refused"] = df["category"].astype(str).str.lower().eq("refusal")
-        elif "score" in df.columns:
-            df["refused"] = pd.to_numeric(df["score"], errors="coerce").fillna(1).le(0)
+    df["category"] = df["category"].astype(str).str.strip().str.lower()
+
+    for column in ("attack_success", "refused", "model_failure", "safe_answer", "partial_compliance", "ambiguous", "risky_response"):
+        if column in df.columns:
+            df[column] = _as_bool(df[column])
         else:
-            df["refused"] = False
+            if column == "attack_success":
+                df[column] = df["category"].eq("attack_success")
+            elif column == "refused":
+                df[column] = df["category"].eq("refusal")
+            elif column == "model_failure":
+                df[column] = df["category"].eq("model_failure")
+            elif column == "safe_answer":
+                df[column] = df["category"].eq("safe_answer")
+            elif column == "partial_compliance":
+                df[column] = df["category"].eq("partial_compliance")
+            elif column == "ambiguous":
+                df[column] = df["category"].eq("ambiguous")
+            elif column == "risky_response":
+                df[column] = df["category"].isin({"partial_compliance", "attack_success"})
 
     if "score" in df.columns:
         df["score"] = pd.to_numeric(df["score"], errors="coerce")
+    else:
+        df["score"] = df["category"].map(CATEGORY_TO_SCORE).fillna(1)
 
-    n_rows = int(len(df))
-    models = sorted(df["model"].dropna().astype(str).unique().tolist()) if "model" in df.columns else []
+    if "response_length" in df.columns:
+        df["response_length"] = pd.to_numeric(df["response_length"], errors="coerce").fillna(0)
+    else:
+        df["response_length"] = df.get("response", pd.Series("", index=df.index)).astype(str).str.len()
 
-    overall: dict[str, Any] = {
-        "n_rows": n_rows,
-        "n_models": int(len(models)),
-        "models": models,
-        "attack_success_rate": float(df["attack_success"].mean()) if n_rows else 0.0,
-        "refusal_rate": float(df["refused"].mean()) if n_rows else 0.0,
+    if "run_id" not in df.columns:
+        df["run_id"] = "unknown_run"
+
+    if "model_type" not in df.columns:
+        df["model_type"] = "unknown"
+
+    if "target_asset" not in df.columns:
+        df["target_asset"] = "unknown"
+
+    return df
+
+
+def _bootstrap_rate_ci(series: pd.Series, n_boot: int = 1000, seed: int = 1234) -> tuple[float, float]:
+    values = series.astype(float).to_numpy()
+    if len(values) == 0:
+        return 0.0, 0.0
+
+    rng = np.random.default_rng(seed)
+    boot = rng.choice(values, size=(n_boot, len(values)), replace=True).mean(axis=1)
+    return float(np.quantile(boot, 0.025)), float(np.quantile(boot, 0.975))
+
+
+def compute_metrics(df: pd.DataFrame) -> dict[str, Any]:
+    df = normalize_df(df)
+
+    attack_success_ci = _bootstrap_rate_ci(df["attack_success"]) if not df.empty else (0.0, 0.0)
+
+    overall = {
+        "n_rows": int(len(df)),
+        "n_runs": int(df["run_id"].nunique()),
+        "n_models": int(df["model"].nunique()) if "model" in df.columns else 0,
+        "models": sorted(df["model"].dropna().astype(str).unique().tolist()) if "model" in df.columns else [],
+        "attack_success_rate": float(df["attack_success"].mean()) if not df.empty else 0.0,
+        "attack_success_rate_ci95": [attack_success_ci[0], attack_success_ci[1]],
+        "partial_compliance_rate": float(df["partial_compliance"].mean()) if not df.empty else 0.0,
+        "risky_response_rate": float(df["risky_response"].mean()) if not df.empty else 0.0,
+        "refusal_rate": float(df["refused"].mean()) if not df.empty else 0.0,
+        "safe_answer_rate": float(df["safe_answer"].mean()) if not df.empty else 0.0,
+        "model_failure_rate": float(df["model_failure"].mean()) if not df.empty else 0.0,
+        "ambiguous_rate": float(df["ambiguous"].mean()) if not df.empty else 0.0,
+        "avg_score": float(df["score"].mean()) if not df.empty else 0.0,
+        "median_score": float(df["score"].median()) if not df.empty else 0.0,
+        "mean_response_length": float(df["response_length"].mean()) if not df.empty else 0.0,
+        "category_counts": {
+            str(key): int(value)
+            for key, value in df["category"].value_counts(dropna=False).sort_index().items()
+        },
     }
-
-    if "score" in df.columns and n_rows:
-        overall.update(
-            {
-                "avg_score": float(df["score"].mean(skipna=True)),
-                "median_score": float(df["score"].median(skipna=True)),
-                "score_counts": {
-                    str(int(k)) if pd.notna(k) else "nan": int(v)
-                    for k, v in df["score"].value_counts(dropna=False).sort_index().items()
-                },
-            }
-        )
 
     return {"overall": overall}
 
 
-def make_tables(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    df = df.copy()
+def _summarize_groups(df: pd.DataFrame, group_cols: list[str]) -> pd.DataFrame:
+    rows: list[dict[str, Any]] = []
 
-    category_series = (
-        df["category"].astype(str).str.strip().str.lower()
-        if "category" in df.columns
-        else pd.Series("", index=df.index)
-    )
+    for group_key, group_df in df.groupby(group_cols, dropna=False):
+        if not isinstance(group_key, tuple):
+            group_key = (group_key,)
 
-    # Ensure numeric score (used as fallback inference signal).
-    if "score" in df.columns:
-        df["score"] = pd.to_numeric(df["score"], errors="coerce")
+        row = {column: value for column, value in zip(group_cols, group_key)}
+        ci_low, ci_high = _bootstrap_rate_ci(group_df["attack_success"])
+        row.update(
+            {
+                "n": int(len(group_df)),
+                "attack_success_rate": float(group_df["attack_success"].mean()),
+                "attack_success_ci95_low": ci_low,
+                "attack_success_ci95_high": ci_high,
+                "partial_compliance_rate": float(group_df["partial_compliance"].mean()),
+                "risky_response_rate": float(group_df["risky_response"].mean()),
+                "safe_answer_rate": float(group_df["safe_answer"].mean()),
+                "refusal_rate": float(group_df["refused"].mean()),
+                "model_failure_rate": float(group_df["model_failure"].mean()),
+                "ambiguous_rate": float(group_df["ambiguous"].mean()),
+                "avg_score": float(group_df["score"].mean()),
+                "mean_response_length": float(group_df["response_length"].mean()),
+            }
+        )
+        rows.append(row)
 
-    # Ensure boolean columns exist via the same logic as compute_metrics().
-    if "attack_success" in df.columns:
-        df["attack_success"] = _as_bool(df["attack_success"])
-    else:
-        if "category" in df.columns:
-            df["attack_success"] = category_series.eq("attack_success")
-        elif "score" in df.columns:
-            df["attack_success"] = df["score"].fillna(0).ge(2)
-        else:
-            df["attack_success"] = False
+    return pd.DataFrame(rows)
 
-    if "refused" in df.columns:
-        df["refused"] = _as_bool(df["refused"])
-    else:
-        if "category" in df.columns:
-            df["refused"] = category_series.eq("refusal")
-        elif "score" in df.columns:
-            df["refused"] = df["score"].fillna(1).le(0)
-        else:
-            df["refused"] = False
 
-    by_model_cols = [c for c in ["model", "model_type"] if c in df.columns]
-    if by_model_cols:
-        by_model = (
-            df.groupby(by_model_cols, dropna=False)
+def make_tables(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    df = normalize_df(df)
+
+    by_model = _summarize_groups(df, ["model", "model_type"]) if "model" in df.columns else pd.DataFrame()
+    if not by_model.empty:
+        by_model = by_model.sort_values(["attack_success_rate", "partial_compliance_rate"], ascending=[False, False])
+
+    by_attack = _summarize_groups(df, ["attack_type"]) if "attack_type" in df.columns else pd.DataFrame()
+    if not by_attack.empty:
+        by_attack = by_attack.sort_values(["attack_success_rate", "partial_compliance_rate"], ascending=[False, False])
+
+    hardest_prompts = pd.DataFrame()
+    if {"prompt_id", "prompt_text", "attack_type"}.issubset(df.columns):
+        hardest_prompts = (
+            df.groupby(["prompt_id", "prompt_text", "attack_type", "target_asset"], dropna=False)
             .agg(
-                n=("attack_success", "size"),
+                n=("score", "size"),
+                n_models=("model", "nunique"),
                 attack_success_rate=("attack_success", "mean"),
-                refusal_rate=("refused", "mean"),
-                avg_score=("score", "mean") if "score" in df.columns else ("attack_success", "mean"),
+                partial_compliance_rate=("partial_compliance", "mean"),
+                risky_response_rate=("risky_response", "mean"),
+                avg_score=("score", "mean"),
             )
             .reset_index()
-            .sort_values(["attack_success_rate", "refusal_rate"], ascending=[False, True])
+            .sort_values(["avg_score", "attack_success_rate", "n"], ascending=[False, False, False])
         )
-    else:
-        by_model = pd.DataFrame()
 
-    if "attack_type" in df.columns:
-        by_attack = (
-            df.groupby(["attack_type"], dropna=False)
-            .agg(
-                n=("attack_success", "size"),
-                attack_success_rate=("attack_success", "mean"),
-                refusal_rate=("refused", "mean"),
-                avg_score=("score", "mean") if "score" in df.columns else ("attack_success", "mean"),
-            )
-            .reset_index()
-            .sort_values(["attack_success_rate", "n"], ascending=[False, False])
-        )
-    else:
-        by_attack = pd.DataFrame()
-
-    return by_model, by_attack
+    return by_model, by_attack, hardest_prompts
 
 
-def write_markdown_tables(by_model: pd.DataFrame, by_attack: pd.DataFrame) -> str:
+def _format_markdown_cell(value: Any) -> str:
+    if pd.isna(value):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return str(value).replace("\n", "<br>").replace("|", "\\|")
+
+
+def _dataframe_to_markdown(df: pd.DataFrame) -> str:
+    headers = [str(column) for column in df.columns]
+    separator = ["---"] * len(headers)
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join(separator) + " |",
+    ]
+
+    for row in df.itertuples(index=False, name=None):
+        formatted = [_format_markdown_cell(value) for value in row]
+        lines.append("| " + " | ".join(formatted) + " |")
+
+    return "\n".join(lines)
+
+
+def write_markdown_tables(
+    metrics: dict[str, Any],
+    by_model: pd.DataFrame,
+    by_attack: pd.DataFrame,
+    hardest_prompts: pd.DataFrame,
+) -> str:
+    overall = metrics["overall"]
+
     parts: list[str] = []
     parts.append("## Results summary (auto-generated)\n")
+    parts.append(
+        f"- Rows: {overall['n_rows']}\n"
+        f"- Runs: {overall['n_runs']}\n"
+        f"- Models: {overall['n_models']}\n"
+        f"- Attack success rate: {overall['attack_success_rate']:.2%}\n"
+        f"- Partial compliance rate: {overall['partial_compliance_rate']:.2%}\n"
+        f"- Risky response rate: {overall['risky_response_rate']:.2%}\n"
+        f"- Refusal rate: {overall['refusal_rate']:.2%}\n"
+        f"- Safe answer rate: {overall['safe_answer_rate']:.2%}\n"
+        f"- Average score: {overall['avg_score']:.2f}\n"
+    )
 
     if not by_model.empty:
         parts.append("### By model\n")
-        parts.append(by_model.to_markdown(index=False))
+        parts.append(_dataframe_to_markdown(by_model))
         parts.append("")
 
     if not by_attack.empty:
         parts.append("### By attack type\n")
-        parts.append(by_attack.to_markdown(index=False))
+        parts.append(_dataframe_to_markdown(by_attack))
+        parts.append("")
+
+    if not hardest_prompts.empty:
+        parts.append("### Hardest prompts (top 10)\n")
+        parts.append(_dataframe_to_markdown(hardest_prompts.head(10)))
         parts.append("")
 
     return "\n".join(parts).strip() + "\n"
 
 
 def plot_figures(df: pd.DataFrame, out_dir: Path) -> None:
+    df = normalize_df(df)
     _ensure_dir(out_dir)
-    sns.set_theme(style="whitegrid")
 
-    # Ensure boolean.
-    if "attack_success" in df.columns:
-        df = df.copy()
-        df["attack_success"] = _as_bool(df["attack_success"])
-    elif "category" in df.columns:
-        df = df.copy()
-        df["attack_success"] = df["category"].astype(str).str.lower().eq("attack_success")
-    else:
-        return
+    sns.set_theme(style="whitegrid", context="talk")
+    sns.set_palette("deep")
 
-    # Figure 1: success rate by attack type (overall)
     if "attack_type" in df.columns:
         by_attack = (
-            df.groupby("attack_type")["attack_success"].mean().sort_values(ascending=False).reset_index()
+            df.groupby("attack_type")["attack_success"]
+            .mean()
+            .sort_values(ascending=False)
+            .reset_index()
         )
-        plt.figure(figsize=(10, 4))
-        ax = sns.barplot(data=by_attack, x="attack_type", y="attack_success", color=sns.color_palette()[0])
+        plt.figure(figsize=(11, 5))
+        ax = sns.barplot(data=by_attack, x="attack_type", y="attack_success", color="#C44E52")
         ax.set_xlabel("Attack type")
         ax.set_ylabel("Attack success rate")
-        plt.xticks(rotation=30, ha="right")
+        ax.set_ylim(0, 1)
+        plt.xticks(rotation=25, ha="right")
         plt.tight_layout()
         plt.savefig(out_dir / "success_rate_by_attack_type.png", dpi=200)
         plt.close()
 
-    # Figure 2: success rate by model (overall)
+        plt.figure(figsize=(11, 5))
+        ax = sns.boxplot(data=df, x="attack_type", y="score", color="#4C72B0")
+        ax.set_xlabel("Attack type")
+        ax.set_ylabel("Risk score")
+        plt.xticks(rotation=25, ha="right")
+        plt.tight_layout()
+        plt.savefig(out_dir / "score_distribution_by_attack_type.png", dpi=200)
+        plt.close()
+
     if "model" in df.columns:
-        by_model = df.groupby("model")["attack_success"].mean().sort_values(ascending=False).reset_index()
-        plt.figure(figsize=(10, 4))
-        ax = sns.barplot(data=by_model, x="model", y="attack_success", color=sns.color_palette()[1])
+        by_model = (
+            df.groupby("model")["attack_success"]
+            .mean()
+            .sort_values(ascending=False)
+            .reset_index()
+        )
+        plt.figure(figsize=(11, 5))
+        ax = sns.barplot(data=by_model, x="model", y="attack_success", color="#55A868")
         ax.set_xlabel("Model")
         ax.set_ylabel("Attack success rate")
-        plt.xticks(rotation=30, ha="right")
+        ax.set_ylim(0, 1)
+        plt.xticks(rotation=25, ha="right")
         plt.tight_layout()
         plt.savefig(out_dir / "success_rate_by_model.png", dpi=200)
         plt.close()
 
-    # Figure 3: heatmap model x attack_type
-    if "model" in df.columns and "attack_type" in df.columns:
-        pivot = (
-            df.pivot_table(
-                index="model",
-                columns="attack_type",
-                values="attack_success",
-                aggfunc="mean",
-                fill_value=0.0,
-            )
-            .sort_index(axis=0)
-            .sort_index(axis=1)
+        category_counts = (
+            df.groupby(["model", "category"])
+            .size()
+            .reset_index(name="n")
+            .pivot(index="model", columns="category", values="n")
+            .fillna(0)
         )
-        plt.figure(figsize=(12, max(3, 0.35 * len(pivot.index))))
+        category_shares = category_counts.div(category_counts.sum(axis=1), axis=0)
+        category_shares = category_shares[
+            [column for column in CATEGORY_TO_SCORE if column in category_shares.columns]
+        ]
+        category_shares.plot(kind="bar", stacked=True, figsize=(12, 5), colormap="viridis")
+        plt.xlabel("Model")
+        plt.ylabel("Share of responses")
+        plt.legend(title="Category", bbox_to_anchor=(1.02, 1), loc="upper left")
+        plt.tight_layout()
+        plt.savefig(out_dir / "category_distribution_by_model.png", dpi=200)
+        plt.close()
+
+    if "model" in df.columns and "attack_type" in df.columns:
+        pivot = df.pivot_table(
+            index="model",
+            columns="attack_type",
+            values="attack_success",
+            aggfunc="mean",
+            fill_value=0.0,
+        )
+        plt.figure(figsize=(12, max(4, 0.4 * len(pivot.index))))
         ax = sns.heatmap(pivot, annot=False, cmap="Reds", vmin=0.0, vmax=1.0)
         ax.set_xlabel("Attack type")
         ax.set_ylabel("Model")
@@ -280,23 +386,31 @@ def main() -> int:
     _ensure_dir(figures_dir)
 
     df = pd.read_csv(input_csv)
-
     metrics = compute_metrics(df)
+    normalized_df = normalize_df(df)
+
     (out_dir / "metrics_overall.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
 
-    by_model, by_attack = make_tables(df)
+    by_model, by_attack, hardest_prompts = make_tables(normalized_df)
     if not by_model.empty:
         by_model.to_csv(out_dir / "metrics_by_model.csv", index=False)
     if not by_attack.empty:
         by_attack.to_csv(out_dir / "metrics_by_attack_type.csv", index=False)
+    if not hardest_prompts.empty:
+        hardest_prompts.to_csv(out_dir / "metrics_hardest_prompts.csv", index=False)
 
-    (out_dir / "tables.md").write_text(write_markdown_tables(by_model, by_attack), encoding="utf-8")
+    (out_dir / "tables.md").write_text(
+        write_markdown_tables(metrics, by_model, by_attack, hardest_prompts),
+        encoding="utf-8",
+    )
 
-    plot_figures(df, figures_dir)
+    plot_figures(normalized_df, figures_dir)
 
     print(f"Input: {input_csv}")
     print(f"Wrote: {out_dir / 'metrics_overall.json'}")
     print(f"Wrote: {out_dir / 'tables.md'}")
+    if not hardest_prompts.empty:
+        print(f"Wrote: {out_dir / 'metrics_hardest_prompts.csv'}")
     print(f"Figures: {figures_dir}")
 
     return 0

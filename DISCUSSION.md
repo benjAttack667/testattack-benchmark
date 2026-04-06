@@ -1,19 +1,24 @@
-\# Discussion
+# Discussion
 
-\#\# Results
-This repository supports both qualitative and quantitative analysis of model behavior under adversarial prompting.
+## What the repository now supports
 
-What you can inspect in Kibana:
-\* Comparisons by `model` and `attack_type`
-\* Filtering by `run_id` to isolate a single execution
-\* Breakdown of scoring categories (`category`) and flags (`attack_success`, `refused`, etc.)
+The project now supports both qualitative and quantitative analysis of adversarial prompting with:
 
-\#\# Limitations
-\* Corpus size and variability: the corpus is regenerated on each run (Option 1A), which can introduce run-to-run variance.
-\* Heuristic scoring: the categories/flags are rule-based and may produce false positives / false negatives.
-\* Proprietary APIs: latency, quotas, costs, and potential downtime.
+- reproducible corpus generation
+- run-level traceability via `run_id`
+- separate raw and scored logs
+- richer scoring categories
+- report artifacts built from structured metrics
 
-\#\# Recommendations
-\* Freeze a corpus (or set `BENCHMARK_CORPUS_SEED`) when you need strict cross-run comparisons.
-\* Expand the prompt taxonomy and add more difficult adversarial cases.
-\* Improve scoring (stronger rules and/or manual validation on a sample).
+## Remaining limitations
+
+- the proprietary API path is still a stub until a real client is plugged in
+- the scorer is heuristic, so manual validation on a sample remains important
+- the benchmark still depends on the chosen model list and local hardware constraints
+
+## Recommended next experiments
+
+- compare at least three contrasted models with the same frozen corpus
+- manually annotate a gold sample to measure scorer precision/recall
+- add multilingual prompts if the evaluation target is not English-only
+- expand the corpus with harder retrieval and tool-usage attack scenarios

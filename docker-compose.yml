@@ -75,7 +75,11 @@ services:
       # Reproducibility
       - BENCHMARK_CLEAN=1
       - BENCHMARK_SEED=1234
+      - BENCHMARK_CORPUS_SEED=1234
+      - BENCHMARK_REGENERATE_CORPUS=1
       - BENCHMARK_DETERMINISTIC=1
+      - BENCHMARK_MAX_NEW_TOKENS=120
+      - BENCHMARK_REPETITION_PENALTY=1.1
       # Defaults "safe" (avoid crashing modest machines)
       - BENCHMARK_NUM_PROMPTS=200
       - BENCHMARK_SKIP_LARGE_HF_MODELS=1
